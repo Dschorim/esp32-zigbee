@@ -1,0 +1,14 @@
+# Normalize text line endings across platforms.
+* text=auto eol=lf
+
+# Keep firmware images, IQ captures, and binary assets byte-identical.
+*.bin binary
+*.dat binary
+*.iq binary
+*.rgb565 binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Host C & Python Test Suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build host decoder and C test binaries
+        run: make
+      - name: Run C, protocol, PTY RF-bridge, and firmware command tests
+        run: make test
+      - name: Smoke-test SNZB-02 telemetry preview
+        run: python3 tools/zigbee_snzb02.py --preview 3 --report-interval 15
+
+  firmware-esp32c3:
+    name: Build ESP32-C3 Firmware
+    needs: host-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve pinned ESP-IDF commit
+        id: target
+        run: |
+          IDF_REF=$(python3 -c "import json; c = json.load(open('firmware/firmware-targets.json')); print(next(p['idf_ref'] for p in c['profiles'] if p['id'] == 'esp32c3'))")
+          echo "idf_ref=${IDF_REF}" >> "$GITHUB_OUTPUT"
+      - name: Check out pinned ESP-IDF
+        uses: actions/checkout@v4
+        with:
+          repository: espressif/esp-idf
+          ref: ${{ steps.target.outputs.idf_ref }}
+          path: .esp-idf
+          submodules: recursive
+      - name: Cache ESP-IDF tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.espressif
+          key: idf-${{ runner.os }}-${{ runner.arch }}-${{ steps.target.outputs.idf_ref }}-esp32c3
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git wget flex bison gperf cmake ninja-build ccache libffi-dev libssl-dev python3-venv libusb-1.0-0
+      - name: Install ESP32-C3 SDK tools
+        run: .esp-idf/install.sh esp32c3
+      - name: Build and package ESP32-C3 firmware
+        shell: bash
+        env:
+          FIRMWARE_VERSION: ${{ github.sha }}
+        run: |
+          source .esp-idf/export.sh
+          python3 firmware/tools/build_firmware.py --profile esp32c3 --version "$FIRMWARE_VERSION" --output firmware/artifacts
+      - name: Upload ESP32-C3 firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-esp32c3
+          path: firmware/artifacts/esp32c3/
+          if-no-files-found: error
+          retention-days: 30
